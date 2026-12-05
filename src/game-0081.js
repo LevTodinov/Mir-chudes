@@ -1,0 +1,78 @@
+
+const W=1536,H=1024, canvas=document.getElementById('scene'),ctx=canvas.getContext('2d'),imgs={};
+const names=['Дом исследователя','Волшебный сад','Мастерская','Обсерватория','Дерево чудес'];
+const KEY='mir-chudes-progress-v1';
+const questions=[
+{q:'Что нужно растению для роста?',a:['Свет и вода','Камни и песок','Только темнота'],correct:0,fact:'Свет помогает растению создавать питательные вещества, а вода нужна для жизни.'},
+{q:'Какой инструмент помогает найти север?',a:['Лупа','Компас','Часы'],correct:1,fact:'Стрелка компаса помогает определить стороны света.'},
+{q:'Что освещает Луну?',a:['Фонарь','Земные города','Солнце'],correct:2,fact:'Луна отражает солнечный свет.'},
+{q:'Почему деревья важны для природы?',a:['Они дают пищу и укрытие животным','Они делают камни','Они останавливают все облака'],correct:0,fact:'Деревья помогают множеству живых существ найти пищу и дом.'}
+];
+function fresh(){return {solved:0,built:1}}
+function readProgress(){try{const p=JSON.parse(localStorage.getItem(KEY));if(p&&Number.isInteger(p.solved)&&Number.isInteger(p.built)&&p.solved>=0&&p.solved<=4&&p.built>=1&&p.built<=5&&p.built<=p.solved+1)return p}catch(e){}return fresh()}
+let progress=readProgress(), storageOK=true, ready=false, feedback='';
+function saveProgress(){try{localStorage.setItem(KEY,JSON.stringify(progress));storageOK=true}catch(e){storageOK=false}}
+function stars(){return progress.solved-progress.built+1}
+const route=data.layout.routes[0].map(([x,y])=>[x*W,y*H]); let pos=[...route[2]], moving=false, index=2, dir=1, facing=1, last=0, follow=false;
+let cam={x:W/2,y:H/2,z:1}, goal={...cam}, mode='overview', target=''; const reduce=window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+const statusEl=document.getElementById('status');function say(t){statusEl.textContent=t}
+function clamp(v,min,max){return Math.max(min,Math.min(max,v))}function setGoal(x,y,z){goal={x:clamp(x,W/(2*z),W-W/(2*z)),y:clamp(y,H/(2*z),H-H/(2*z)),z}; if(reduce)cam={...goal}}
+function setMode(m){mode=m;document.getElementById('overview').classList.toggle('active',m==='overview');document.getElementById('close').classList.toggle('active',m==='close');document.getElementById('overview').setAttribute('aria-pressed',String(m==='overview'));document.getElementById('close').setAttribute('aria-pressed',String(m==='close'));}
+function overview(){follow=false;target='';setMode('overview');setGoal(W/2,H/2,1);say('Обзор острова · выбери постройку или отправь Ростика на прогулку.')}
+function focus(x,y,n,hero=false){setMode('close');follow=hero;target=n;setGoal(x,y,2.3);say('Исследование · '+n+'. Возвращайся к обзору в любой момент.')}
+function focusHero(){focus(pos[0],pos[1]-65,'Ростик и Искра',true)}
+function focusBuilding(i){if(i>=progress.built)return;const l=data.layers[i];focus(l.anchor[0],l.y+l.height*.53,names[i])}
+function shadow(x,y,rx,ry){ctx.save();ctx.translate(x,y);ctx.scale(rx,ry);let g=ctx.createRadialGradient(0,0,0,0,0,1);g.addColorStop(0,'rgba(23,39,19,.35)');g.addColorStop(1,'rgba(23,39,19,0)');ctx.fillStyle=g;ctx.beginPath();ctx.arc(0,0,1,0,Math.PI*2);ctx.fill();ctx.restore()}
+function hero(){const [x,y]=pos;shadow(x,y,25,9);const im=imgs[moving?'P02':'P01'],h=moving?79:82,w=h*im.width/im.height;ctx.save();ctx.translate(x,y);ctx.scale(facing,1);ctx.drawImage(im,-w/2,-h,w,h);ctx.restore();const f=imgs.fairy,fh=54,fw=fh*f.width/f.height;ctx.drawImage(f,x+24,y-102,fw,fh)}
+const BUILD_MS=1800;let buildFX=null;
+function revealScene(){document.querySelector('.stage').scrollIntoView({block:'center',behavior:reduce?'auto':'instant'})}
+function drawBuilding(l,t){
+ const fx=buildFX&&buildFX.id===l.id?buildFX:null;
+ const p=fx?clamp((t-fx.start)/BUILD_MS,0,1):1;
+ const scale=reduce?1:.55+.45*(1-Math.pow(1-p,2));
+ shadow(l.anchor[0],l.anchor[1]+4,l.width*.47,15);
+ ctx.save();ctx.globalAlpha=reduce?1:Math.min(1,.12+p*1.25);ctx.translate(l.anchor[0],l.anchor[1]);ctx.scale(scale,scale);ctx.drawImage(imgs[l.id],l.x-l.anchor[0],l.y-l.anchor[1],l.width,l.height);ctx.restore();
+}
+function drawBuildFX(t){
+ if(!buildFX)return;const p=clamp((t-buildFX.start)/BUILD_MS,0,1);
+ if(p>=1){buildFX=null;return}if(reduce)return;
+ const l=data.layers.find(x=>x.id===buildFX.id);ctx.save();ctx.globalAlpha=1-p;ctx.strokeStyle='#ffe69a';ctx.lineWidth=5;ctx.beginPath();ctx.ellipse(l.anchor[0],l.anchor[1],l.width*(.3+p*.45),12+p*19,0,0,Math.PI*2);ctx.stroke();
+ for(let i=0;i<9;i++){let a=i*Math.PI*2/9,x=l.anchor[0]+Math.cos(a)*l.width*(.25+p*.4),y=l.anchor[1]-25-Math.sin(a)*25-p*105;ctx.fillStyle='#ffdc70';ctx.beginPath();ctx.arc(x,y,6*(1-p)+2,0,Math.PI*2);ctx.fill()}ctx.restore();
+}
+function frame(t){let dt=Math.min((t-last)/1000||0,.05);last=t;if(moving){let next=index+dir;if(next<0||next>=route.length){moving=false;document.getElementById('walk').textContent='Прогуляться';say('Ростик завершил прогулку. Можно продолжить исследование.');dir*=-1}else{const [x,y]=route[next],dx=x-pos[0],dy=y-pos[1],d=Math.hypot(dx,dy),step=dt*90;facing=dx<0?-1:1;if(d<=step){pos=[x,y];index=next}else{pos[0]+=dx/d*step;pos[1]+=dy/d*step}}}if(follow)setGoal(pos[0],pos[1]-65,2.3);let a=reduce?1:1-Math.exp(-dt*8);for(let k of ['x','y','z'])cam[k]+=(goal[k]-cam[k])*a;ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,W,H);ctx.translate(W/2,H/2);ctx.scale(cam.z,cam.z);ctx.translate(-cam.x,-cam.y);ctx.drawImage(imgs.bg,0,0,W,H);const entities=data.layers.slice(0,progress.built).map(l=>({y:l.anchor[1],draw(){drawBuilding(l,t)}}));entities.push({y:pos[1],draw:hero});entities.sort((a,b)=>a.y-b.y).forEach(e=>e.draw());drawBuildFX(t);requestAnimationFrame(frame)}
+canvas.addEventListener('click',e=>{let r=canvas.getBoundingClientRect(),x=((e.clientX-r.left)*W/r.width-W/2)/cam.z+cam.x,y=((e.clientY-r.top)*H/r.height-H/2)/cam.z+cam.y;if(Math.hypot(x-pos[0],y-pos[1]+40)<65||Math.hypot(x-pos[0]-45,y-pos[1]+75)<40){focusHero();return}let hits=data.layers.map((l,i)=>({l,i})).filter(({l,i})=>i<progress.built&&x>=l.x&&x<=l.x+l.width&&y>=l.y&&y<=l.y+l.height).sort((a,b)=>b.l.anchor[1]-a.l.anchor[1]);if(hits.length)focusBuilding(hits[0].i);else if(mode==='close')setGoal(x,y,2.3),follow=false;});
+document.getElementById('overview').onclick=overview;document.getElementById('close').onclick=focusHero;document.getElementById('walk').onclick=()=>{moving=!moving;document.getElementById('walk').textContent=moving?'Остановить':'Прогуляться';if(moving){focusHero();say('Ростик идёт по тестовому маршруту, Искра летит рядом.')}else say('Прогулка приостановлена.')};document.getElementById('reset').onclick=()=>{moving=false;index=2;dir=1;facing=1;pos=[...route[2]];document.getElementById('walk').textContent='Прогуляться';overview()};
+const targets=document.getElementById('targets');const buildingButtons=names.map((n,i)=>{let b=document.createElement('button');b.textContent=n;b.onclick=()=>focusBuilding(i);targets.append(b);return b});for(let [n,fn] of [['Ростик и Искра',focusHero],['Причал',()=>focus(.728*W,.75*H,'Причал')]]){let b=document.createElement('button');b.textContent=n;b.onclick=fn;targets.append(b)}
+const uiStyle=document.createElement('style');uiStyle.textContent=`
+.stage{isolation:isolate}.game-hud{position:absolute;inset:10px 10px auto;display:flex;justify-content:space-between;align-items:flex-start;gap:6px;pointer-events:none;z-index:2}.hud-chip{display:flex;align-items:center;gap:8px;background:#102e43ed;border:1px solid #d5bf7c;border-radius:14px;padding:7px 10px;box-shadow:0 3px 12px #0003;color:#fff4d0;font-weight:700;font-size:14px;min-height:38px}.hud-star{font-size:23px;color:#ffda69;line-height:1}.hud-chip small{display:block;font-size:10px;color:#d4e5e3;font-weight:500}.hud-progress{min-width:100px}.hud-track{height:5px;border-radius:8px;background:#ffffff30;overflow:hidden;margin-top:5px}.hud-fill{height:100%;background:#79dbc0;transition:width .3s}.hud-toast{position:absolute;top:58px;left:50%;transform:translateX(-50%);z-index:3;background:#183c43f2;border:1px solid #ffdc79;border-radius:18px;padding:9px 14px;text-align:center;color:#fff3bf;font-weight:700;max-width:90%;width:max-content;pointer-events:none;box-shadow:0 4px 18px #0004}.hud-toast[hidden]{display:none}.hud-pop{animation:hud-pop .65s ease-out}@keyframes hud-pop{0%,100%{transform:scale(1)}35%{transform:scale(1.16);box-shadow:0 0 20px #ffcf65}}.quest-panel{background:linear-gradient(140deg,#204c5c,#163a4e);border:1px solid #527f88;border-radius:18px;padding:16px;margin:12px 0}.quest-panel h2{margin:0 0 8px;font-size:18px}.quest-panel p{margin:8px 0}.quest-kicker{color:#ffdc79;font-size:12px;font-weight:700;letter-spacing:.04em}.quest-panel .quest-action{background:#087c80;border-color:#85d9bd}.quest-panel .quest-build{background:#ffda79;color:#263b39;border-color:#fff1b1}.quest-panel .quest-reset{background:transparent;color:#b4d7df;font-size:13px;border-color:#527f88}.quest-panel button{margin:4px;max-width:100%;white-space:normal}.quest-panel .quest-feedback:empty{display:none}.quest-panel .quest-feedback{background:#102e4377;border-radius:10px;padding:10px}.targets button[hidden]{display:none}.hint{max-width:85%}@media(max-width:600px){.game-hud{inset:6px 6px auto}.hud-chip{padding:5px 8px;font-size:12px;min-height:33px;border-radius:10px;gap:5px}.hud-star{font-size:18px}.hud-chip small{font-size:9px}.hud-progress{min-width:80px}.hud-toast{top:48px;font-size:12px;padding:6px 10px}.quest-panel button:not(.quest-reset){display:block;width:100%;margin:7px 0}.quest-panel{padding:12px}}@media(prefers-reduced-motion:reduce){.hud-pop{animation:none}.hud-fill{transition:none}}
+`;document.head.append(uiStyle);
+const hud=document.createElement('div');hud.className='game-hud';hud.innerHTML='<div class="hud-chip" id="star-chip"><span class="hud-star" aria-hidden="true">★</span><div><small>Звёзды открытий</small><span id="hud-stars" aria-live="polite">0</span></div></div><div class="hud-chip hud-progress"><div style="width:100%"><small>Мой остров</small><span id="hud-built">1 / 5</span><div class="hud-track" aria-hidden="true"><div class="hud-fill" id="hud-fill"></div></div></div></div>';
+const toast=document.createElement('div');toast.className='hud-toast';toast.hidden=true;toast.setAttribute('role','status');document.querySelector('.stage').append(hud,toast);
+let toastTimer;
+function notifyHUD(message,reward=false){clearTimeout(toastTimer);toast.textContent=message;toast.hidden=false;toastTimer=setTimeout(()=>{toast.hidden=true},4200);if(reward&&!reduce){const chip=document.getElementById('star-chip');chip.classList.remove('hud-pop');void chip.offsetWidth;chip.classList.add('hud-pop')}}
+function updateHUD(){document.getElementById('hud-stars').textContent=stars();document.getElementById('hud-built').textContent=progress.built+' / 5';document.getElementById('hud-fill').style.width=(progress.built/5*100)+'%'}
+const panel=document.createElement('section');panel.className='quest-panel';
+panel.setAttribute('aria-label','Задания и развитие острова');
+statusEl.after(panel);
+document.querySelector('header small').textContent='INT_008.1 · Живой остров';
+document.title='Мир чудес — INT_008.1';
+document.documentElement.dataset.gameVersion='008.1';const oldNote=document.querySelector('main > p');if(oldNote)oldNote.textContent='Прототип: ответы на вопросы открывают постройки. Сброс камеры не удаляет прогресс. Столкновения и свободное строительство пока не реализованы. '+(reduce?'На устройстве включено уменьшение движения: анимации отключены.':'Анимации включены.');
+function addText(tag,t){const e=document.createElement(tag);e.textContent=t;panel.append(e);return e}
+function addButton(t,fn,kind='quest-action'){const b=addText('button',t);b.className=kind;b.disabled=!ready;b.onclick=fn;return b}
+function renderProgress(){
+ panel.replaceChildren();
+ updateHUD();const kicker=addText('div',progress.built===5?'ОСТРОВ ОТКРЫТ':'ОТКРЫТИЕ '+Math.min(progress.built,4)+' ИЗ 4');kicker.className='quest-kicker';addText('h2',progress.built===5?'Поздравляем, исследователь!':stars()>0?'Время строить!':'Задание Искры');
+ addText('p', 'Искра: '+(progress.built===5?'Ты открыл все постройки!':stars()>0?'У нас есть звезда! Построим новый объект?':'Ответь на вопрос и получи звезду открытия.'));
+ const msg=addText('p',feedback||'');msg.setAttribute('role','status');msg.className='quest-feedback';
+ if(stars()>0&&progress.built<5){const i=progress.built;addButton('Построить: '+names[i]+' · ⭐ 1',()=>{if(!ready||stars()<1||progress.built!==i)return;progress.built++;feedback='Открыто: '+names[i]+'!';saveProgress();renderProgress();focusBuilding(i);buildFX={id:data.layers[i].id,start:performance.now()};notifyHUD('Построено: '+names[i]+'!');revealScene()},'quest-build')}
+ else if(progress.solved<questions.length){const i=progress.solved,q=questions[i];addText('h2',q.q);q.a.forEach((a,j)=>addButton(a,()=>{if(!ready||progress.solved!==i||stars()>0)return;if(j===q.correct){progress.solved++;feedback='Верно! +1 ⭐ '+q.fact;saveProgress();notifyHUD('+1 звезда открытия!',true);revealScene()}else feedback='Попробуй ещё раз!';renderProgress()}))}
+ else addText('p','Все четыре открытия завершены.');
+ if(!storageOK)addText('p','Сохранение недоступно: прогресс останется только до закрытия страницы.');
+ addButton('Начать заново',()=>{if(!confirm('Удалить игровой прогресс и начать заново?'))return;progress=fresh();feedback='';buildFX=null;clearTimeout(toastTimer);toast.hidden=true;saveProgress();document.getElementById('reset').click();renderProgress()},'quest-reset');
+ buildingButtons.forEach((b,i)=>{b.hidden=i>=progress.built;b.disabled=!ready||i>=progress.built});
+}
+renderProgress();
+const required=['bg',...data.layers.map(l=>l.id),'P01','P02','fairy'];
+const controls=document.querySelectorAll('.controls button, .targets button'); controls.forEach(b=>b.disabled=true);
+function load(k){return new Promise((resolve,reject)=>{const im=new Image();im.onload=()=>{imgs[k]=im;resolve()};im.onerror=()=>reject(new Error(k));im.src=assets[k];});}
+Promise.all(required.filter(k=>k!=='P02').map(load)).then(()=>load('P02').catch(()=>{imgs.P02=imgs.P01})).then(()=>{if(!ctx)throw new Error('Canvas');canvas.style.display='block';document.getElementById('fallback').style.display='none';overview();frame(performance.now());controls.forEach(b=>b.disabled=false);ready=true;renderProgress();}).catch(e=>{canvas.style.display='none';document.getElementById('fallback').style.display='block';say('Не удалось загрузить сцену: '+e.message+'. Обновите страницу.');console.error(e)});
